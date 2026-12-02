@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useCallback } from "react";
 import { ACHIEVEMENTS, AchievementItem } from "@/lib/data";
 import { useLanguage } from "@/lib/language";
 
@@ -8,66 +8,101 @@ export function Achievements() {
   const { language, t } = useLanguage();
   const containerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [activeCardIndex, setActiveCardIndex] = useState(0);
-  const [maxTranslate, setMaxTranslate] = useState(1200);
+  const progressBarRef = useRef<HTMLDivElement>(null);
+  const maxTranslateRef = useRef<number>(1200);
+  const activeIndexRef = useRef<number>(0);
 
-  // Manage horizontal scroll via sticky container
+  const [activeCardIndex, setActiveCardIndex] = useState(0);
+  const [scrollTravel, setScrollTravel] = useState(1400);
+
+  const applyScrollPosition = useCallback(() => {
+    const container = containerRef.current;
+    const track = trackRef.current;
+    if (!container || !track) return;
+
+    const rect = container.getBoundingClientRect();
+    const scrollDist = -rect.top;
+    const maxScroll = container.offsetHeight - window.innerHeight;
+
+    const progress =
+      maxScroll > 0 ? Math.max(0, Math.min(1, scrollDist / maxScroll)) : 0;
+
+    const translateX = progress * maxTranslateRef.current;
+    track.style.transform = `translate3d(-${translateX.toFixed(2)}px, 0, 0)`;
+
+    if (progressBarRef.current) {
+      progressBarRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
+    }
+
+    const totalCards = ACHIEVEMENTS.length;
+    const currentIdx = Math.min(
+      totalCards - 1,
+      Math.max(0, Math.round(progress * (totalCards - 1)))
+    );
+
+    if (currentIdx !== activeIndexRef.current) {
+      activeIndexRef.current = currentIdx;
+      setActiveCardIndex(currentIdx);
+    }
+  }, []);
+
+  // Measure horizontal track overflow & sync smooth 60fps scroll translation
   useEffect(() => {
     const updateMetrics = () => {
-      if (trackRef.current) {
-        const overflow = Math.max(0, trackRef.current.scrollWidth - window.innerWidth + 48);
-        setMaxTranslate(overflow);
-      }
+      const track = trackRef.current;
+      if (!track) return;
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+      const overflow = Math.max(0, track.scrollWidth - viewportWidth);
+      maxTranslateRef.current = overflow;
+      setScrollTravel(Math.max(900, Math.round(overflow * 1.15)));
+      applyScrollPosition();
     };
 
-    const handleScroll = () => {
-      const container = containerRef.current;
-      if (!container) return;
-
-      const rect = container.getBoundingClientRect();
-      const scrollDist = -rect.top;
-      const maxScroll = container.offsetHeight - window.innerHeight;
-
-      if (maxScroll > 0) {
-        const progress = Math.max(0, Math.min(1, scrollDist / maxScroll));
-        setScrollProgress(progress);
-
-        // Compute which card is nearest the center
-        const totalCards = ACHIEVEMENTS.length;
-        const currentIdx = Math.min(
-          totalCards - 1,
-          Math.max(0, Math.round(progress * (totalCards - 1)))
-        );
-        setActiveCardIndex(currentIdx);
-      }
+    let rafId: number | null = null;
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        applyScrollPosition();
+      });
     };
 
     updateMetrics();
+
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => updateMetrics())
+        : null;
+
+    if (resizeObserver && trackRef.current) {
+      resizeObserver.observe(trackRef.current);
+    }
+
     window.addEventListener("resize", updateMetrics, { passive: true });
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    handleScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       window.removeEventListener("resize", updateMetrics);
-      window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("scroll", onScroll);
     };
-  }, []);
+  }, [applyScrollPosition, language]);
 
   return (
     <section
       id="passions"
       ref={containerRef}
-      className="relative bg-[var(--paper)]"
+      className="relative bg-[var(--paper)] border-t border-[rgba(13,13,13,0.06)]"
       style={{
-        // 100vh plus travel distance for smooth horizontal scrolling across 4 cards
-        height: "calc(100vh + 1800px)",
+        height: `calc(100svh + ${scrollTravel}px)`,
       }}
     >
-      {/* Sticky Viewport Container */}
-      <div className="sticky top-0 h-[100svh] w-full overflow-hidden flex flex-col justify-between py-12">
+      {/* Sticky Viewport Container — stays pinned while cards glide horizontally */}
+      <div className="sticky top-0 h-[100svh] w-full overflow-hidden flex flex-col justify-between pt-24 sm:pt-28 pb-8 sm:pb-10">
         {/* Header with Title and Thin Progress Bar */}
-        <div className="container-custom w-full">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-4">
+        <div className="container-custom w-full shrink-0">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
             <div>
               <div className="font-mono-tag mb-2">
                 {t("08 — Passions", "08 — Passions")}
@@ -85,11 +120,12 @@ export function Achievements() {
             </div>
           </div>
 
-          {/* Thin Progress Bar */}
+          {/* Thin GPU-accelerated Progress Bar */}
           <div className="w-full h-[2px] bg-[rgba(13,13,13,0.1)] rounded-full overflow-hidden">
             <div
-              className="h-full bg-[#0d0d0d] transition-all duration-75 ease-out origin-left"
-              style={{ width: `${scrollProgress * 100}%` }}
+              ref={progressBarRef}
+              className="h-full w-full bg-[#0d0d0d] origin-left will-change-transform"
+              style={{ transform: "scaleX(0)" }}
             />
           </div>
         </div>
@@ -100,8 +136,7 @@ export function Achievements() {
             ref={trackRef}
             className="flex items-stretch gap-6 sm:gap-8 px-[clamp(18px,4vw,64px)] will-change-transform w-max"
             style={{
-              transform: `translateX(-${scrollProgress * maxTranslate}px)`,
-              transition: "transform 0.1s linear",
+              transform: "translate3d(0px, 0, 0)",
             }}
           >
             {ACHIEVEMENTS.map((card, idx) => {
@@ -121,8 +156,8 @@ export function Achievements() {
             <div
               className="shrink-0 flex items-center justify-center p-8 text-center rounded-[28px] border-2 border-dashed border-[rgba(13,13,13,0.2)] bg-transparent"
               style={{
-                width: "clamp(260px, 25vw, 340px)",
-                minHeight: "clamp(280px, 38vh, 330px)",
+                width: "clamp(240px, 24vw, 320px)",
+                minHeight: "clamp(260px, 36vh, 330px)",
               }}
             >
               <div className="font-serif-italic text-2xl sm:text-3xl text-[#77756f]">
@@ -133,7 +168,7 @@ export function Achievements() {
         </div>
 
         {/* Bottom Status Ticker */}
-        <div className="container-custom w-full flex items-center justify-between text-xs font-mono text-[#77756f]">
+        <div className="container-custom w-full shrink-0 flex items-center justify-between text-xs font-mono text-[#77756f]">
           <span>
             {t(
               "PERSONAL PURSUITS & ENDURANCE",
@@ -190,20 +225,20 @@ function AchievementCard({ card, isNearestCenter, language }: AchievementCardPro
 
   return (
     <div
-      className={`shrink-0 rounded-[28px] bg-[#ffffff] p-7 sm:p-8 flex flex-col justify-between transition-all duration-500 relative select-none ${
+      className={`shrink-0 rounded-[28px] bg-[#ffffff] p-7 sm:p-8 flex flex-col justify-between transition-[transform,opacity,box-shadow] duration-500 relative select-none ${
         isNearestCenter
-          ? "-translate-y-3 shadow-[0_25px_50px_-12px_rgba(0,0,0,0.14)]"
-          : "translate-y-0 shadow-[0_12px_30px_-10px_rgba(0,0,0,0.05)] opacity-85"
+          ? "-translate-y-2.5"
+          : "translate-y-0 opacity-85"
       }`}
       style={{
-        width: "clamp(340px, 42vw, 560px)",
-        minHeight: "clamp(280px, 38vh, 330px)",
+        width: "clamp(300px, 42vw, 540px)",
+        minHeight: "clamp(260px, 36vh, 330px)",
         boxShadow: isNearestCenter
           ? `0 28px 55px -15px ${card.glowColor}, 0 10px 30px rgba(0,0,0,0.06)`
           : "0 10px 25px rgba(0,0,0,0.04)",
       }}
     >
-      {/* Top: 72px Logo Tile + Index */}
+      {/* Top: Logo Tile + Index */}
       <div className="flex items-center justify-between mb-5">
         <div className="relative">
           {/* Soft Brand Glow */}
