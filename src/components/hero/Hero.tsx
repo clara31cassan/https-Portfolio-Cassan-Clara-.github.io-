@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useCallback } from "react";
 import { PROFILE } from "@/lib/data";
 import { assetPath } from "@/lib/assets";
 import { useScroll } from "@/lib/scroll";
@@ -13,61 +13,45 @@ export function Hero() {
   const heroRef = useRef<HTMLElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
-  const [autoplayBlocked, setAutoplayBlocked] = useState(true);
 
-  // Video autoplay & audio unlock logic
+  const safePlay = useCallback((video: HTMLVideoElement) => {
+    const playPromise = video.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(() => {
+        // Fallback: ensure muted autoplay if unmuted playback was blocked
+        if (!video.muted) {
+          video.muted = true;
+          setIsMuted(true);
+          video.play().catch(() => {});
+        }
+      });
+    }
+  }, []);
+
+  // Ensure smooth muted autoplay on mount (compatible with Safari, Chrome, Firefox, iOS)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    // Attempt unmuted play first
-    video.muted = false;
-    const playPromise = video.play();
+    video.defaultMuted = true;
+    video.muted = true;
+    setIsMuted(true);
 
-    if (playPromise !== undefined) {
-      playPromise
-        .then(() => {
-          setIsPlaying(true);
-          setIsMuted(false);
-          setAutoplayBlocked(false);
-        })
-        .catch(() => {
-          // Autoplay with audio was blocked by browser
-          video.muted = true;
-          video.play().then(() => {
-            setIsPlaying(true);
-            setIsMuted(true);
-            setAutoplayBlocked(true);
-          });
-        });
+    if (video.readyState >= 2) {
+      safePlay(video);
+    } else {
+      const handleCanPlay = () => {
+        safePlay(video);
+      };
+      video.addEventListener("canplay", handleCanPlay, { once: true });
+      safePlay(video);
+      return () => {
+        video.removeEventListener("canplay", handleCanPlay);
+      };
     }
+  }, [safePlay]);
 
-    // Unlock sound on first user gesture
-    const unlockSound = () => {
-      if (video) {
-        video.muted = false;
-        setIsMuted(false);
-        setAutoplayBlocked(false);
-      }
-      cleanupListeners();
-    };
-
-    const cleanupListeners = () => {
-      window.removeEventListener("pointerdown", unlockSound);
-      window.removeEventListener("keydown", unlockSound);
-      window.removeEventListener("touchend", unlockSound);
-    };
-
-    window.addEventListener("pointerdown", unlockSound, { once: true });
-    window.addEventListener("keydown", unlockSound, { once: true });
-    window.addEventListener("touchend", unlockSound, { once: true });
-
-    return () => {
-      cleanupListeners();
-    };
-  }, []);
-
-  // IntersectionObserver: Pause when < 35% visible, resume when back
+  // IntersectionObserver: pause when hero is scrolled out of view, resume when visible
   useEffect(() => {
     const heroEl = heroRef.current;
     const video = videoRef.current;
@@ -76,32 +60,38 @@ export function Hero() {
     const observer = new IntersectionObserver(
       (entries) => {
         const [entry] = entries;
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.35) {
-          video.play().catch(() => {});
-          setIsPlaying(true);
-        } else {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.15) {
+          if (video.paused) {
+            safePlay(video);
+          }
+        } else if (!entry.isIntersecting) {
           video.pause();
-          setIsPlaying(false);
         }
       },
       {
-        threshold: [0.35],
+        threshold: [0, 0.15],
       }
     );
 
     observer.observe(heroEl);
     return () => observer.disconnect();
-  }, []);
+  }, [safePlay]);
 
-  // Sound toggle button handler
+  // Sound & playback toggle button handler
   const toggleSound = () => {
     const video = videoRef.current;
     if (!video) return;
 
-    if (isMuted) {
+    if (video.paused) {
       video.muted = false;
       setIsMuted(false);
-      setAutoplayBlocked(false);
+      safePlay(video);
+      return;
+    }
+
+    if (video.muted) {
+      video.muted = false;
+      setIsMuted(false);
     } else {
       video.muted = true;
       setIsMuted(true);
@@ -112,11 +102,11 @@ export function Hero() {
     <section
       id="hero"
       ref={heroRef}
-      className="relative min-h-[100svh] w-full flex flex-col justify-between pt-24 pb-12 overflow-hidden"
+      className="relative min-h-[100svh] w-full flex flex-col justify-between pt-24 pb-12 overflow-hidden bg-[var(--paper)]"
     >
       {/* Background Giant Outlined Ghost Word: CLARA */}
       <div
-        className="absolute inset-0 flex items-center justify-center select-none pointer-events-none z-0"
+        className="absolute inset-0 flex items-center justify-center select-none pointer-events-none"
         aria-hidden="true"
       >
         <span
@@ -131,8 +121,8 @@ export function Hero() {
         </span>
       </div>
 
-      {/* Main Content Area */}
-      <div className="container-custom relative z-10 w-full flex-1 flex flex-col justify-between">
+      {/* Main Content Area (no z-index stacking context so mix-blend-multiply blends with --paper & CLARA) */}
+      <div className="container-custom relative w-full flex-1 flex flex-col justify-between">
         {/* Top Tag & Status + Prominent Language Switcher at the very beginning */}
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-mono uppercase tracking-widest text-[#77756f] pt-4">
           <div className="flex items-center gap-2">
@@ -172,44 +162,86 @@ export function Hero() {
               aspectRatio: "768 / 960",
             }}
           >
-            {/* The video with mix-blend-mode: multiply */}
+            {/* H.264 MP4 faststart video for universal smooth playback (Safari, Chrome, Firefox, mobile) */}
             <video
               ref={videoRef}
-              muted={isMuted}
+              src={assetPath("/hero/hero.mp4")}
+              autoPlay
+              muted
               loop
               playsInline
               preload="auto"
               poster={assetPath("/portrait-bust.webp")}
-              className="w-full h-full object-contain mix-blend-multiply select-none"
+              onClick={toggleSound}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              className="w-full h-full object-contain mix-blend-multiply select-none cursor-pointer"
               style={{
-                filter: "contrast(1.02)",
+                filter: "contrast(1.04) brightness(1.01)",
               }}
             >
-              <source src={assetPath("/hero/hero.webm")} type="video/webm" />
-              <source src={assetPath("/hero/hero.mp4")} type="video/mp4" />
               Your browser does not support the video tag.
             </video>
 
             {/* Sound control button: 46px round solid ink button */}
             <div className="absolute bottom-4 right-4 z-20">
               <div className="relative">
-                {autoplayBlocked && (
+                {(isMuted || !isPlaying) && (
                   <span className="absolute -inset-1 rounded-full bg-[#0d0d0d] opacity-25 animate-ping pointer-events-none" />
                 )}
                 <button
+                  type="button"
                   onClick={toggleSound}
-                  className="w-[46px] h-[46px] rounded-full bg-[#0d0d0d] text-[#ffffff] flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all duration-300 focus-visible:outline-2 focus-visible:outline-offset-4"
-                  aria-label={isMuted ? "Unmute audio" : "Mute audio"}
+                  title={
+                    !isPlaying
+                      ? t("Play video with sound", "Lancer la vidéo avec le son")
+                      : isMuted
+                        ? t("Unmute audio", "Activer le son")
+                        : t("Mute audio", "Couper le son")
+                  }
+                  className="w-[46px] h-[46px] rounded-full bg-[#0d0d0d] text-[#ffffff] flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 transition-all duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 cursor-pointer"
+                  aria-label={
+                    !isPlaying
+                      ? t("Play video with sound", "Lancer la vidéo avec le son")
+                      : isMuted
+                        ? t("Unmute audio", "Activer le son")
+                        : t("Mute audio", "Couper le son")
+                  }
                 >
-                  {isMuted ? (
-                    // Play / Unmute Triangle icon ▶
+                  {!isPlaying ? (
+                    // Play triangle icon ▶
                     <svg className="w-4 h-4 fill-current ml-0.5" viewBox="0 0 24 24">
                       <path d="M8 5v14l11-7z" />
                     </svg>
+                  ) : isMuted ? (
+                    // Muted speaker icon (click to unmute)
+                    <svg
+                      className="w-4 h-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
+                      <line x1="23" y1="9" x2="17" y2="15" />
+                      <line x1="17" y1="9" x2="23" y2="15" />
+                    </svg>
                   ) : (
-                    // Pause / Sound Bars icon ❚❚
-                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                      <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+                    // Sound On speaker icon (click to mute)
+                    <svg
+                      className="w-4 h-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
                     </svg>
                   )}
                 </button>
