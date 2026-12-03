@@ -315,6 +315,29 @@ export function About() {
             </div>
           </div>
         </div>
+
+        {/* Sub-section: My elevator pitch / Vidéo de présentation */}
+        <div className="mt-10 lg:mt-12 card-surface p-6 sm:p-8 lg:p-10 rv" style={{ "--i": 4 } as React.CSSProperties}>
+          <h3 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0d0d0d] mb-6">
+            {t("My elevator pitch", "Vidéo de présentation")}
+          </h3>
+
+          <div className="w-full max-w-4xl mx-auto rounded-2xl overflow-hidden bg-[#0d0d0d] border border-[rgba(13,13,13,0.1)] shadow-sm aspect-video">
+            <video
+              src={assetPath("/videos/elevator-pitch.mp4")}
+              poster={assetPath("/images/elevator-pitch-poster.jpg")}
+              controls
+              playsInline
+              preload="metadata"
+              className="w-full h-full object-cover"
+            >
+              {t(
+                "Your browser does not support the video tag.",
+                "Votre navigateur ne supporte pas la lecture de vidéos."
+              )}
+            </video>
+          </div>
+        </div>
       </div>
     </section>
   );
